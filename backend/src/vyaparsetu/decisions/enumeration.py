@@ -1,7 +1,7 @@
 """Enumerate only coherent allocations supported by currently available evidence."""
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import datetime
 
 from vyaparsetu.cash_engine.models import Provenance, require_paise, utc
@@ -10,6 +10,7 @@ from vyaparsetu.decisions.models import (
     Evidence,
     EvidenceKind,
     Invoice,
+    LimitDetails,
     Receipt,
     State,
 )
@@ -22,6 +23,36 @@ MAX_RECEIPTS = 8
 class EnumerationLimit(ValueError):
     """The search cannot be completed within the documented bounds."""
 
+    def __init__(self, cap: str, limit: int, observed: int) -> None:
+        self.details = LimitDetails(cap, limit, observed)
+        super().__init__(f"{cap} limit {limit} exceeded (at least {observed})")
+
+
+def _splits(
+    receipt_id: str, candidates: Sequence[tuple[str, int]], amount: int
+) -> Iterator[tuple[Allocation, ...]]:
+    """Generate exact integer allocations, pruning branches that cannot cover the remainder."""
+    suffix = [0] * (len(candidates) + 1)
+    for index in range(len(candidates) - 1, -1, -1):
+        suffix[index] = suffix[index + 1] + candidates[index][1]
+
+    def visit(
+        index: int, left: int, prefix: tuple[Allocation, ...]
+    ) -> Iterator[tuple[Allocation, ...]]:
+        if left == 0:
+            yield prefix
+            return
+        if index == len(candidates):
+            return
+        invoice_id, capacity = candidates[index]
+        lower = max(0, left - suffix[index + 1])
+        upper = min(left, capacity)
+        for value in range(lower, upper + 1):
+            part = (Allocation(receipt_id, invoice_id, value),) if value else ()
+            yield from visit(index + 1, left - value, prefix + part)
+
+    yield from visit(0, amount, ())
+
 
 def enumerate_states(
     invoices: Sequence[Invoice],
@@ -31,7 +62,7 @@ def enumerate_states(
 ) -> tuple[State, ...]:
     cutoff = utc(as_of)
     if len(receipts) > MAX_RECEIPTS:
-        raise EnumerationLimit(f"receipt limit {MAX_RECEIPTS} exceeded")
+        raise EnumerationLimit("receipts", MAX_RECEIPTS, len(receipts))
     invoice_map = {invoice.id: invoice for invoice in invoices}
     receipt_map = {receipt.id: receipt for receipt in receipts}
     if len(invoice_map) != len(invoices) or len(receipt_map) != len(receipts):
@@ -74,6 +105,26 @@ def enumerate_states(
         observed, available = utc(item.observed_at), utc(item.available_at)
         if observed > available or item.receipt_id not in receipt_map:
             raise ValueError("invalid evidence timestamps or receipt reference")
+        if not isinstance(item.kind, EvidenceKind):
+            raise ValueError("unsupported evidence kind")
+        if item.kind != EvidenceKind.SETTLEMENT_ONLY:
+            if not item.allocations:
+                raise ValueError("allocation evidence requires allocations")
+            for allocation in item.allocations:
+                require_paise(allocation.amount_paise, nonnegative=True)
+                if (
+                    allocation.receipt_id != item.receipt_id
+                    or allocation.invoice_id not in invoice_map
+                    or allocation.amount_paise == 0
+                ):
+                    raise ValueError("invalid evidence allocation")
+            if (
+                sum(a.amount_paise for a in item.allocations)
+                > receipt_map[item.receipt_id].amount_paise
+            ):
+                raise ValueError("evidence exceeds receipt amount")
+        elif item.allocations:
+            raise ValueError("settlement-only evidence cannot specify allocations")
         if available > cutoff:
             continue
         if item.kind == EvidenceKind.SETTLEMENT_ONLY:
@@ -129,13 +180,52 @@ def enumerate_states(
             key=lambda i: i.id,
         )
         if len(candidates) > MAX_CANDIDATES:
-            raise EnumerationLimit(f"candidate limit {MAX_CANDIDATES} exceeded ({len(candidates)})")
+            raise EnumerationLimit("candidates", MAX_CANDIDATES, len(candidates))
         candidate_ids = {i.id for i in candidates}
         alternatives: list[tuple[Allocation, ...]] = [
             (Allocation(receipt.id, i.id, remainder),)
             for i in candidates
             if i.open_paise - used_invoice[i.id] >= remainder
         ]
+        single_fits = bool(alternatives)
+        competing = any(
+            other.id != receipt.id
+            and other.amount_paise > used_receipt[other.id]
+            and any(compatible(other, invoice) for invoice in candidates)
+            for other in ordered_receipts
+        )
+        # A receipt larger than every individual residual must span invoices
+        # to be fully settled. Enumerate splits in that case, or when the
+        # source explicitly permits splitting even if a single invoice fits.
+        capacities = [(i.id, i.open_paise - used_invoice[i.id]) for i in candidates]
+        if (
+            receipt.allow_split
+            or competing
+            or (not alternatives and sum(n for _, n in capacities) >= remainder)
+        ):
+            generated: set[tuple[Allocation, ...]] = set(alternatives)
+            for split in _splits(receipt.id, capacities, remainder):
+                generated.add(split)
+                if len(generated) > MAX_STATES:
+                    raise EnumerationLimit(
+                        "local allocation alternatives", MAX_STATES, len(generated)
+                    )
+            alternatives = sorted(generated)
+        # When a receipt exceeds every compatible invoice, it may be partly
+        # applied and partly unapplied. Preserve those possibilities unless
+        # settlement-only evidence rules out the unapplied portion.
+        if receipt.id not in settlement_only and (
+            receipt.allow_split or competing or not single_fits
+        ):
+            generated = set(alternatives)
+            for applied_amount in range(1, min(remainder - 1, sum(n for _, n in capacities)) + 1):
+                for split in _splits(receipt.id, capacities, applied_amount):
+                    generated.add(split)
+                    if len(generated) > MAX_STATES:
+                        raise EnumerationLimit(
+                            "local allocation alternatives", MAX_STATES, len(generated)
+                        )
+            alternatives = sorted(generated)
         for split in receipt.splits:
             if (
                 not split
@@ -169,9 +259,7 @@ def enumerate_states(
             )
             results.add((tuple(sorted(allocations)), unapplied))
             if len(results) > MAX_STATES:
-                raise EnumerationLimit(
-                    f"state limit {MAX_STATES} exceeded (at least {len(results)})"
-                )
+                raise EnumerationLimit("states", MAX_STATES, len(results))
             return
         for choice in choices[index]:
             if any(
@@ -186,4 +274,12 @@ def enumerate_states(
                 used_invoice[a.invoice_id] -= a.amount_paise
 
     visit(0, tuple(anchors))
-    return tuple(State(f"S{n}", a, u) for n, (a, u) in enumerate(sorted(results), 1))
+    evidence_ids = tuple(
+        sorted(
+            e.id
+            for e in evidence
+            if utc(e.available_at) <= cutoff
+            and e.kind in (EvidenceKind.SETTLEMENT_ONLY, EvidenceKind.VERIFIED_ALLOCATION)
+        )
+    )
+    return tuple(State(f"S{n}", a, u, evidence_ids) for n, (a, u) in enumerate(sorted(results), 1))

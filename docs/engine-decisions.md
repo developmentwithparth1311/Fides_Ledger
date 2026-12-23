@@ -16,20 +16,35 @@ The caller supplies the booked opening balance and future movements. The
 decision and forecast layers reject known booked receipt references in future
 events. A receipt application changes invoice residuals only.
 
+Transfer handling belongs upstream when constructing cash events. For a
+consolidated balance, pair internal transfer legs by movement ID and exclude
+the pair from net cash and revenue. For a single account, include its actual
+transfer leg once with booked provenance. Reconcile unmatched legs before
+treating them as consolidated external cash. Never classify transfers as sales.
+The simulator accepts the resulting signed movements and does no reconciliation.
+
 ## Decisions
 
 `decisions.service.evaluate` takes an immutable snapshot as of a timestamp.
 Invoice open amounts must already exclude allocations outside the supplied
 receipts. Explicit verified allocations are anchored first. Compatible invoices
-can receive the remaining receipt in full, and explicitly supplied splits can
-also be considered. An unapplied remainder is allowed unless available evidence
-establishes settlement only. Arbitrary unobserved paise-level splits are outside
-this prototype's candidate policy. Supply supported splits when needed.
+can receive the remaining receipt in full. When no single invoice can cover
+it, or when receipts compete for invoice capacity, the engine enumerates exact
+paise splits across compatible invoices. Set
+`allow_split` when the source permits splitting even if a single invoice could
+cover the receipt. Explicitly supplied splits are also considered. An
+unapplied remainder is allowed unless available evidence establishes settlement
+only. Partial application is also enumerated when a receipt cannot fit a single
+invoice or splitting is permitted. Single-invoice settlement is the default
+when it fits without competing receipts, preserving the
+hero scenario's two supported assignments.
 An explicit invoice reference restricts candidates to the matching reference.
 
 Joint enumeration enforces invoice capacity. Limits are four candidates per
 receipt, eight receipts, 64 states, three options and a 56-day horizon. A limit
-returns INCOMPLETE without a winner. Missing collection timing or option terms
+returns INCOMPLETE without a winner, with the cap, limit, observed count or
+lower bound, and next step. Local split alternatives are bounded before joint
+enumeration. Missing collection timing or option terms
 withholds the affected verdict. Future collections use invoice residuals only.
 Scenario timing overrides are hypothetical. The baseline timing can carry
 verified-commitment or model-estimate provenance. Collection timing prefers a
@@ -40,8 +55,8 @@ on a specified amount or the remaining balances of named invoices. Fractional
 paise round upward. Each state records its fee and selection uses the maximum
 fee across states.
 
-Remittance signals available by each option's deadline partition its
-information sets. Later signals can appear in the explanation of differing
+Remittance signals and verified allocations available by each option's
+deadline partition its information sets. Later signals can appear in the explanation of differing
 outcomes, with their availability time, but cannot constrain the current
 states. A fixed option passes only if every state and requested variant passes.
 The lowest-fee passing option is selected, with ID as a deterministic tie break.

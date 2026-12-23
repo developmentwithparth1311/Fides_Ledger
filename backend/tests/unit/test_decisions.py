@@ -143,15 +143,25 @@ def test_verified_allocation_and_joint_capacity() -> None:
     assert len(result.states) == 1
     assert result.states[0].allocations[0].invoice_id == "INV-101"
     data = hero()
-    data["receipts"] = (*data["receipts"], Receipt("R2", "buyer", day(0), 5_000_000, "bank-2"))
+    data["invoices"] = tuple(replace(i, open_paise=5) for i in data["invoices"])
+    data["receipts"] = (
+        replace(data["receipts"][0], amount_paise=5),
+        Receipt("R2", "buyer", day(0), 5, "bank-2"),
+    )
+    data["evidence"] = (
+        data["evidence"][0],
+        Evidence("settled2", EvidenceKind.SETTLEMENT_ONLY, "R2", day(0), day(0)),
+    )
     result = evaluate(**data)
+    assert result.status == "COMPLETE" and result.states
     for state in result.states:
-        applied = [a.invoice_id for a in state.allocations]
-        assert len(applied) == len(set(applied))
+        for invoice in data["invoices"]:
+            assert sum(a.amount_paise for a in state.allocations if a.invoice_id == invoice.id) <= 5
 
 
 def test_limits_withhold_and_no_double_counting() -> None:
     data = hero()
+    data["evidence"] = data["evidence"][:1]
     data["invoices"] = tuple(
         Invoice(f"I{i}", "buyer", day(-1), 5_000_000, day(10)) for i in range(5)
     )
@@ -290,3 +300,103 @@ def test_stress_cannot_replace_an_option_fee() -> None:
     )
     with pytest.raises(ValueError, match="duplicate cash event"):
         evaluate(**data)
+
+
+def test_verified_evidence_at_guard_partitions_states_without_lookahead() -> None:
+    data = hero()
+    data["evidence"] = (
+        data["evidence"][0],
+        replace(
+            data["evidence"][1],
+            kind=EvidenceKind.VERIFIED_ALLOCATION,
+            observed_at=day(4),
+            available_at=day(4),
+        ),
+    )
+    result = evaluate(**data)
+    assert len(result.states) == 2
+    assert len(result.options[0].information_sets) == 2
+    assert result.options[1].decisive_evidence[0].by_deadline
+    data["evidence"] = (data["evidence"][0], replace(data["evidence"][1], available_at=day(5)))
+    result = evaluate(**data)
+    assert len(result.options[0].information_sets) == 1
+
+
+def test_required_split_is_generated_and_conserves_paise() -> None:
+    data = hero()
+    data["invoices"] = (
+        Invoice("I1", "buyer", day(-1), 3, day(8)),
+        Invoice("I2", "buyer", day(-1), 3, day(8)),
+    )
+    data["receipts"] = (Receipt("R", "buyer", day(0), 4, "bank"),)
+    data["evidence"] = (Evidence("settled", EvidenceKind.SETTLEMENT_ONLY, "R", day(0), day(0)),)
+    result = evaluate(**data)
+    assert len(result.states) == 3
+    assert all(sum(a.amount_paise for a in s.allocations) == 4 for s in result.states)
+    assert all(not s.unapplied and s.evidence_ids == ("settled",) for s in result.states)
+
+
+def test_split_search_limit_and_explicit_split_permission() -> None:
+    data = hero()
+    data["invoices"] = (
+        Invoice("I1", "buyer", day(-1), 1000, day(8)),
+        Invoice("I2", "buyer", day(-1), 1000, day(8)),
+    )
+    data["receipts"] = (Receipt("R", "buyer", day(0), 1000, "bank", allow_split=True),)
+    data["evidence"] = (Evidence("settled", EvidenceKind.SETTLEMENT_ONLY, "R", day(0), day(0)),)
+    result = evaluate(**data)
+    assert result.status == "INCOMPLETE" and not result.options
+    assert result.limit is not None
+    assert result.limit.limit == 64 and result.limit.observed == 65
+    data["receipts"] = (replace(data["receipts"][0], allow_split=False),)
+    assert len(evaluate(**data).states) == 2
+
+
+def test_limit_details_cover_options_horizon_and_candidates() -> None:
+    data = hero()
+    data["horizon_end"] = day(57)
+    assert evaluate(**data).limit.cap == "horizon_seconds"
+    data = hero()
+    data["options"] = tuple(replace(data["options"][0], id=str(i)) for i in range(4))
+    assert evaluate(**data).limit.cap == "options"
+    data = hero()
+    data["invoices"] = tuple(Invoice(str(i), "buyer", day(-1), 5_000_000, day(8)) for i in range(5))
+    data["evidence"] = data["evidence"][:1]
+    result = evaluate(**data)
+    assert result.limit.cap == "candidates" and result.limit.observed == 5
+
+
+def test_partial_application_preserves_unapplied_remainder() -> None:
+    data = hero()
+    data["invoices"] = (Invoice("I1", "buyer", day(-1), 3, day(8)),)
+    data["receipts"] = (Receipt("R", "buyer", day(0), 5, "bank"),)
+    data["evidence"] = ()
+    result = evaluate(**data)
+    assert len(result.states) == 4
+    assert {sum(a.amount_paise for a in s.allocations) for s in result.states} == {0, 1, 2, 3}
+    assert all(
+        sum(a.amount_paise for a in s.allocations) + dict(s.unapplied)["R"] == 5
+        for s in result.states
+    )
+
+
+def test_joint_competition_can_require_a_split() -> None:
+    data = hero()
+    data["invoices"] = (
+        Invoice("I1", "buyer", day(-1), 4, day(8)),
+        Invoice("I2", "buyer", day(-1), 2, day(8)),
+    )
+    data["receipts"] = (
+        Receipt("R1", "buyer", day(0), 3, "B1"),
+        Receipt("R2", "buyer", day(0), 3, "B2", invoice_reference="I1"),
+    )
+    data["evidence"] = tuple(
+        Evidence(f"E{i}", EvidenceKind.SETTLEMENT_ONLY, f"R{i}", day(0), day(0)) for i in (1, 2)
+    )
+    result = evaluate(**data)
+    assert len(result.states) == 1
+    assert result.states[0].allocations == (
+        Allocation("R1", "I1", 1),
+        Allocation("R1", "I2", 2),
+        Allocation("R2", "I1", 3),
+    )
