@@ -32,6 +32,8 @@ jobs:
         run: uv run mypy src
       - name: Pytest
         run: uv run pytest
+      - name: Claims policy linter
+        run: uv run python -m vyaparsetu.policies.claims_linter
 
   frontend:
     name: Frontend (lint, typecheck, test, build)

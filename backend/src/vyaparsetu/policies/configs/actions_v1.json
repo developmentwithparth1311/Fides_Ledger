@@ -1,0 +1,32 @@
+{
+  "version": "actions_v1",
+  "description": "Versioned evidence-to-action plan bounds and urgency windows.",
+  "thresholds": {
+    "min_action_items": {
+      "value": 3,
+      "unit": "count",
+      "description": "Minimum target rule-generated actions in a complete owner action plan."
+    },
+    "max_action_items": {
+      "value": 7,
+      "unit": "count",
+      "description": "Maximum rule-generated actions shown to keep owner next steps focused."
+    },
+    "immediate_urgency_days": {
+      "value": 3,
+      "unit": "days",
+      "description": "Deadlines within this many days are tagged IMMEDIATE."
+    },
+    "soon_urgency_days": {
+      "value": 14,
+      "unit": "days",
+      "description": "Deadlines within this many days (above IMMEDIATE) are tagged SOON."
+    }
+  },
+  "categories": [
+    "cash_protection",
+    "evidence_resolution",
+    "receivables_followup",
+    "record_hygiene"
+  ]
+}
