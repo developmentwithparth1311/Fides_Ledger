@@ -1,0 +1,21 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      VYAPARSETU_ENV: local
+      VYAPARSETU_DB_URL: sqlite:///./vyaparsetu.db
+      VYAPARSETU_LOG_LEVEL: INFO
+      VYAPARSETU_CORS_ORIGINS: http://localhost:5173
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000/api/v1
+    depends_on:
+      - backend
