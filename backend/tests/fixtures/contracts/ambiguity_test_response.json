@@ -1,0 +1,102 @@
+{
+  "meta": {
+    "request_id": "req_amb_001",
+    "schema_version": "1.0.0",
+    "is_synthetic": true,
+    "synthetic_label": "Synthetic data"
+  },
+  "business_id": "biz_meera",
+  "revision_id": "rev_001",
+  "receipt_id": "RCPT-77",
+  "status": "WORKS_IN_ALL",
+  "is_hypothetical_override": false,
+  "states": [
+    {
+      "state_id": "S1",
+      "label": "RCPT-77 settles INV-101; INV-102 remains open",
+      "allocations": [
+        {
+          "receipt_id": "RCPT-77",
+          "invoice_id": "INV-101",
+          "amount_paise": 5000000,
+          "is_unapplied_or_advance": false
+        }
+      ],
+      "open_residuals_paise": {
+        "INV-101": 0,
+        "INV-102": 5000000
+      },
+      "exclusion_evidence_ids": ["EV-REMIT-TYPE-77"]
+    },
+    {
+      "state_id": "S2",
+      "label": "RCPT-77 settles INV-102; INV-101 remains open",
+      "allocations": [
+        {
+          "receipt_id": "RCPT-77",
+          "invoice_id": "INV-102",
+          "amount_paise": 5000000,
+          "is_unapplied_or_advance": false
+        }
+      ],
+      "open_residuals_paise": {
+        "INV-101": 5000000,
+        "INV-102": 0
+      },
+      "exclusion_evidence_ids": ["EV-REMIT-TYPE-77"]
+    }
+  ],
+  "information_sets": [
+    {
+      "info_set_id": "INFO-GUARD-DAY4",
+      "guard_time": "2026-12-05T18:00:00+05:30",
+      "state_ids": ["S1", "S2"],
+      "visible_evidence_ids": ["EV-REMIT-TYPE-77"],
+      "unavailable_evidence_ids": ["EV-REMIT-DETAIL-DAY8"]
+    }
+  ],
+  "evaluations": [
+    {
+      "option_id": "OPT-WAIT",
+      "label": "Pay supplier on Day 6 (Wait)",
+      "verdict": "FAILS_IN_SOME",
+      "worst_case_fee_paise": 0,
+      "min_balance_across_states_paise": 2400000,
+      "first_failure_state_id": "S1",
+      "first_failure_event": {
+        "event_id": "evt_day10_wages",
+        "at": "2026-12-11T09:00:00+05:30",
+        "kind": "WAGES",
+        "amount_paise": -800000,
+        "balance_after_paise": 3900000,
+        "below_floor": true,
+        "provenance": "VERIFIED_COMMITMENT",
+        "source_record_ids": ["COMM-WAGES-10"]
+      },
+      "withheld_reason": null
+    },
+    {
+      "option_id": "OPT-EXTEND",
+      "label": "Accept supplier extension to Day 21 (Fee Rs 1,100)",
+      "verdict": "WORKS_IN_ALL",
+      "worst_case_fee_paise": 110000,
+      "min_balance_across_states_paise": 7900000,
+      "first_failure_state_id": null,
+      "first_failure_event": null,
+      "withheld_reason": null
+    }
+  ],
+  "cells": [],
+  "recommended_option_id": "OPT-EXTEND",
+  "decisive_evidence": [
+    {
+      "evidence_id": "EV-REMIT-DETAIL-DAY8",
+      "description": "Buyer remittance advice identifying INV-101 vs INV-102",
+      "expected_available_at": "2026-12-09T12:00:00+05:30",
+      "guard_time": "2026-12-05T18:00:00+05:30",
+      "available_before_guard": false
+    }
+  ],
+  "cap_hit": null,
+  "policy_version": "decisions_v1"
+}

@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from vyaparsetu import __version__
+from vyaparsetu.api.errors import register_error_handlers
 from vyaparsetu.api.routes import router as system_router
 from vyaparsetu.core.config import get_settings
 from vyaparsetu.core.ids import new_request_id
@@ -39,6 +40,7 @@ def create_app() -> FastAPI:
         response.headers["X-Request-Id"] = request_id
         return response
 
+    register_error_handlers(app)
     app.include_router(system_router)
     return app
 
