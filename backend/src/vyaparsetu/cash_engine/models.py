@@ -56,6 +56,7 @@ class CashSimulationResult:
     minimum_paise: int
     ending_paise: int
     policy_version: str = "cash-v1"
+    input_version: str = "cash-input-v1"
 
     @property
     def breached(self) -> bool:

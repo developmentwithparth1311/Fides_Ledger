@@ -17,6 +17,8 @@ def simulate(
     events: Sequence[CashEvent],
     cash_floor_paise: int,
     horizon_end: datetime,
+    *,
+    input_version: str = "cash-input-v1",
 ) -> CashSimulationResult:
     """Apply events through the inclusive horizon; test the floor after each event.
 
@@ -25,6 +27,8 @@ def simulate(
     """
     require_paise(opening_paise)
     require_paise(cash_floor_paise, nonnegative=True)
+    if not input_version:
+        raise ValueError("input version must be present")
     end = utc(horizon_end)
     ids: set[str] = set()
     for event in events:
@@ -46,5 +50,10 @@ def simulate(
         if balance < cash_floor_paise and first_breach is None:
             first_breach = point
     return CashSimulationResult(
-        tuple(path), first_breach, opening_paise < cash_floor_paise, minimum, balance
+        tuple(path),
+        first_breach,
+        opening_paise < cash_floor_paise,
+        minimum,
+        balance,
+        input_version=input_version,
     )

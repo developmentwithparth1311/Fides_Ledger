@@ -9,6 +9,7 @@ from vyaparsetu.decisions.models import (
     DecisionOption,
     Evidence,
     EvidenceKind,
+    FeeRule,
     Invoice,
     Receipt,
     Verdict,
@@ -180,3 +181,102 @@ def test_state_limit_returns_no_partial_verdict() -> None:
     result = evaluate(**data)
     assert result.status == "INCOMPLETE"
     assert not result.states and not result.options and result.selected_option_id is None
+
+
+def test_reference_and_explicit_split_conserve_amounts() -> None:
+    data = hero()
+    data["receipts"] = (replace(data["receipts"][0], invoice_reference="INV-102"),)
+    result = evaluate(**data)
+    assert len(result.states) == 1
+    assert result.states[0].allocations[0].invoice_id == "INV-102"
+
+    data = hero()
+    split = (
+        Allocation("RCPT-77", "INV-101", 2_000_000),
+        Allocation("RCPT-77", "INV-102", 3_000_000),
+    )
+    data["receipts"] = (replace(data["receipts"][0], splits=(split,)),)
+    result = evaluate(**data)
+    assert len(result.states) == 3
+    assert any(s.allocations == split for s in result.states)
+    assert all(sum(a.amount_paise for a in s.allocations) == 5_000_000 for s in result.states)
+
+
+def test_fee_rule_uses_state_residual_and_selects_worst_case() -> None:
+    data = hero()
+    option = replace(
+        data["options"][1],
+        fee_paise=None,
+        fee_rule=FeeRule(fixed_paise=100, basis_points=125, residual_invoice_ids=("INV-101",)),
+    )
+    data["options"] = (option,)
+    result = evaluate(**data).options[0]
+    assert result.worst_fee_paise == 62_600
+    assert {run.fee_paise for run in result.runs} == {100, 62_600}
+    for run in result.runs:
+        fees = [p.event.amount_paise for p in run.simulation.path if p.event.kind == "option_fee"]
+        assert fees == [-run.fee_paise]
+    data["options"] = (replace(option, fee_rule=FeeRule(basis_points=100)),)
+    assert evaluate(**data).options[0].verdict == Verdict.WITHHELD
+
+
+def test_collection_timing_precedence_and_stress_replacement() -> None:
+    data = hero()
+    data["invoices"] = tuple(
+        replace(
+            i,
+            expected_at=None,
+            stress_at=None,
+            due_at=day(12),
+            buyer_delay=timedelta(days=2),
+            promised_at=day(9) if i.id == "INV-101" else None,
+        )
+        for i in data["invoices"]
+    )
+    data["stress_events"] = (
+        CashEvent(
+            "regular-5", day(7), 2_000_000, "regular", Provenance.HYPOTHETICAL, ("regular-5",)
+        ),
+    )
+    result = evaluate(**data)
+    for run in result.options[0].runs:
+        collections = [p.event for p in run.simulation.path if p.event.kind == "collection"]
+        assert len(collections) == 1
+        collection = collections[0]
+        if collection.source_record_ids == ("INV-101",):
+            assert collection.at == day(9)
+            assert collection.provenance == Provenance.VERIFIED_COMMITMENT
+        else:
+            assert collection.at == day(14)
+            assert collection.provenance == Provenance.MODEL_ESTIMATE
+        regular = [p.event for p in run.simulation.path if p.event.id == "regular-5"]
+        assert len(regular) == 1
+        assert regular[0].at == day(7 if run.variant == "stress" else 5)
+
+
+def test_option_and_missing_timing_limits() -> None:
+    data = hero()
+    data["options"] = tuple(replace(data["options"][0], id=str(i)) for i in range(4))
+    assert evaluate(**data).status == "INCOMPLETE"
+    data = hero()
+    data["invoices"] = tuple(replace(i, expected_at=None, stress_at=None) for i in data["invoices"])
+    assert all(o.verdict == Verdict.WITHHELD for o in evaluate(**data).options)
+
+
+def test_partial_verified_anchor_and_input_order_are_preserved() -> None:
+    data = hero()
+    data["evidence"] = (
+        Evidence(
+            "anchor",
+            EvidenceKind.VERIFIED_ALLOCATION,
+            "RCPT-77",
+            day(0),
+            day(0),
+            (Allocation("RCPT-77", "INV-101", 1_000_000),),
+        ),
+    )
+    result = evaluate(**data)
+    assert all(Allocation("RCPT-77", "INV-101", 1_000_000) in s.allocations for s in result.states)
+    data["invoices"] = tuple(reversed(data["invoices"]))
+    data["options"] = tuple(reversed(data["options"]))
+    assert evaluate(**data) == result

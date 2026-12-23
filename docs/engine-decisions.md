@@ -25,13 +25,20 @@ can receive the remaining receipt in full, and explicitly supplied splits can
 also be considered. An unapplied remainder is allowed unless available evidence
 establishes settlement only. Arbitrary unobserved paise-level splits are outside
 this prototype's candidate policy. Supply supported splits when needed.
+An explicit invoice reference restricts candidates to the matching reference.
 
 Joint enumeration enforces invoice capacity. Limits are four candidates per
 receipt, eight receipts, 64 states, three options and a 56-day horizon. A limit
 returns INCOMPLETE without a winner. Missing collection timing or option terms
 withholds the affected verdict. Future collections use invoice residuals only.
 Scenario timing overrides are hypothetical. The baseline timing can carry
-verified-commitment or model-estimate provenance.
+verified-commitment or model-estimate provenance. Collection timing prefers a
+documented promise, then an estimate, then the due date plus buyer delay.
+
+Options accept a fixed fee or a fee rule with a fixed amount and basis points
+on a specified amount or the remaining balances of named invoices. Fractional
+paise round upward. Each state records its fee and selection uses the maximum
+fee across states.
 
 Remittance signals available by each option's deadline partition its
 information sets. Later signals can appear in the explanation of differing

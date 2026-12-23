@@ -13,6 +13,7 @@ from vyaparsetu.decisions.models import (
     Evidence,
     EvidenceKind,
     EvidenceTiming,
+    FeeRule,
     Invoice,
     OptionResult,
     Receipt,
@@ -23,6 +24,30 @@ from vyaparsetu.decisions.models import (
 
 MAX_OPTIONS = 3
 MAX_HORIZON = timedelta(days=56)
+
+
+def _fee_for(rule: FeeRule, invoices: Sequence[Invoice], state: State) -> int:
+    require_paise(rule.fixed_paise, nonnegative=True)
+    require_paise(rule.basis_points, nonnegative=True)
+    if len(set(rule.residual_invoice_ids)) != len(rule.residual_invoice_ids):
+        raise ValueError("duplicate fee basis invoice")
+    if rule.basis_paise is not None:
+        require_paise(rule.basis_paise, nonnegative=True)
+        if rule.residual_invoice_ids:
+            raise ValueError("fee rule has two bases")
+        basis = rule.basis_paise
+    else:
+        amounts = {i.id: i.open_paise for i in invoices}
+        if any(id not in amounts for id in rule.residual_invoice_ids):
+            raise ValueError("fee basis invoice is missing")
+        basis = sum(amounts[id] for id in rule.residual_invoice_ids)
+        basis -= sum(
+            a.amount_paise for a in state.allocations if a.invoice_id in rule.residual_invoice_ids
+        )
+        if rule.basis_points and not rule.residual_invoice_ids:
+            raise ValueError("fee rule is missing its basis")
+    # Round a fractional paise upward so the fee is never understated.
+    return rule.fixed_paise + (basis * rule.basis_points + 9999) // 10000
 
 
 def _information_sets(
@@ -111,6 +136,10 @@ def evaluate(
         return DecisionResult("WITHHELD", evidence=tuple(evidence), reason="no coherent allocation")
 
     movement_ids = {r.cash_movement_id for r in receipts} | {r.id for r in receipts}
+    if any(e.provenance != Provenance.HYPOTHETICAL for e in stress_events):
+        raise ValueError("stress events must be labelled HYPOTHETICAL")
+    if len({e.id for e in stress_events}) != len(stress_events):
+        raise ValueError("duplicate stress event ID")
     for event in (*base_events, *stress_events):
         if utc(event.at) < start:
             raise ValueError("historical events belong in the opening balance")
@@ -124,7 +153,7 @@ def evaluate(
             deadline is None
             or utc(deadline) < start
             or utc(deadline) > end
-            or option.fee_paise is None
+            or (option.fee_paise is None and option.fee_rule is None)
             or not option.documented
         ):
             results.append(
@@ -133,20 +162,30 @@ def evaluate(
                 )
             )
             continue
-        require_paise(option.fee_paise, nonnegative=True)
+        if option.fee_paise is not None:
+            require_paise(option.fee_paise, nonnegative=True)
+        if option.fee_paise is not None and option.fee_rule is not None:
+            results.append(
+                OptionResult(option.id, Verdict.WITHHELD, reason="conflicting fee terms")
+            )
+            continue
+        try:
+            fees = {
+                state.id: (
+                    _fee_for(option.fee_rule, invoices, state)
+                    if option.fee_rule is not None
+                    else option.fee_paise or 0
+                )
+                for state in states
+            }
+        except ValueError as exc:
+            results.append(OptionResult(option.id, Verdict.WITHHELD, reason=str(exc)))
+            continue
         fee_at = option.fee_at or deadline
         option_events = list(option.events)
-        if option.fee_paise:
-            option_events.append(
-                CashEvent(
-                    f"fee:{option.id}",
-                    fee_at,
-                    -option.fee_paise,
-                    "option_fee",
-                    Provenance.VERIFIED_COMMITMENT,
-                    (option.id,),
-                )
-            )
+        if any(fees.values()) and not start <= utc(fee_at) <= end:
+            results.append(OptionResult(option.id, Verdict.WITHHELD, reason="fee outside horizon"))
+            continue
         if any(utc(e.at) < start or utc(e.at) > end for e in option_events):
             results.append(
                 OptionResult(option.id, Verdict.WITHHELD, reason="option costs outside horizon")
@@ -161,17 +200,33 @@ def evaluate(
             for allocation in state.allocations:
                 applied[allocation.invoice_id] += allocation.amount_paise
             for variant in ("base", "stress") if include_stress else ("base",):
-                events = [*base_events, *option_events]
+                events = list(base_events)
+                if fees[state.id]:
+                    events.append(
+                        CashEvent(
+                            f"fee:{option.id}",
+                            fee_at,
+                            -fees[state.id],
+                            "option_fee",
+                            Provenance.VERIFIED_COMMITMENT,
+                            (option.id,),
+                        )
+                    )
                 if variant == "stress":
-                    events.extend(stress_events)
+                    replacements = {e.id: e for e in stress_events}
+                    events = [replacements.pop(e.id, e) for e in events]
+                    events.extend(replacements.values())
+                events.extend(option_events)
                 for invoice in invoices:
                     residual = invoice.open_paise - applied[invoice.id]
                     if residual == 0:
                         continue
+                    due_estimate = invoice.due_at + invoice.buyer_delay if invoice.due_at else None
+                    baseline_at = invoice.promised_at or invoice.expected_at or due_estimate
                     at = (
-                        (invoice.stress_at or invoice.expected_at)
-                        if variant == "stress"
-                        else invoice.expected_at
+                        invoice.stress_at
+                        if variant == "stress" and invoice.stress_at
+                        else baseline_at
                     )
                     if at is None or utc(at) < start:
                         missing = True
@@ -184,13 +239,22 @@ def evaluate(
                             "collection",
                             Provenance.HYPOTHETICAL
                             if variant == "stress" and invoice.stress_at is not None
-                            else invoice.expected_provenance,
+                            else (
+                                Provenance.VERIFIED_COMMITMENT
+                                if invoice.promised_at
+                                else invoice.expected_provenance
+                                if invoice.expected_at
+                                else Provenance.MODEL_ESTIMATE
+                            ),
                             (invoice.id,),
                         )
                     )
                 runs.append(
                     StateRun(
-                        state.id, variant, simulate(opening_paise, events, cash_floor_paise, end)
+                        state.id,
+                        variant,
+                        simulate(opening_paise, events, cash_floor_paise, end),
+                        fees[state.id],
                     )
                 )
         if missing:
@@ -198,7 +262,17 @@ def evaluate(
                 OptionResult(option.id, Verdict.WITHHELD, reason="missing future collection timing")
             )
             continue
-        failure = next((run for run in runs if run.simulation.breached), None)
+        failures = [run for run in runs if run.simulation.breached]
+        failure = min(
+            failures,
+            key=lambda r: (
+                0 if r.simulation.opening_below_floor else 1,
+                utc(r.simulation.first_breach.event.at) if r.simulation.first_breach else start,
+                r.state_id,
+                r.variant,
+            ),
+            default=None,
+        )
         results.append(
             OptionResult(
                 option.id,
@@ -206,7 +280,7 @@ def evaluate(
                 tuple(runs),
                 _information_sets(states, evidence, deadline),
                 failure,
-                option.fee_paise,
+                max(fees.values()),
                 decisive_evidence=_decisive_evidence(states, evidence, runs, deadline),
             )
         )

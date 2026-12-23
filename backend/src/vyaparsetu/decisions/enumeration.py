@@ -42,6 +42,8 @@ def enumerate_states(
         raise ValueError("duplicate evidence ID")
     for invoice in invoices:
         require_paise(invoice.open_paise, nonnegative=True)
+        if invoice.currency != "INR":
+            raise ValueError("only INR invoices are supported")
         if invoice.expected_provenance not in (
             Provenance.VERIFIED_COMMITMENT,
             Provenance.MODEL_ESTIMATE,
@@ -53,8 +55,14 @@ def enumerate_states(
             utc(invoice.expected_at)
         if invoice.stress_at is not None:
             utc(invoice.stress_at)
+        if invoice.due_at is not None:
+            utc(invoice.due_at)
+        if invoice.promised_at is not None:
+            utc(invoice.promised_at)
     for receipt in receipts:
         require_paise(receipt.amount_paise, nonnegative=True)
+        if receipt.currency != "INR":
+            raise ValueError("only INR receipts are supported")
         if receipt.amount_paise == 0 or not receipt.cash_movement_id:
             raise ValueError("receipts require a positive amount and cash movement ID")
         if utc(receipt.effective_at) > cutoff:
@@ -86,6 +94,10 @@ def enumerate_states(
             receipt.currency == invoice.currency == "INR"
             and utc(invoice.issued_at) <= utc(receipt.effective_at)
             and (receipt.buyer_token is None or receipt.buyer_token == invoice.buyer_token)
+            and (
+                receipt.invoice_reference is None
+                or receipt.invoice_reference == (invoice.reference or invoice.id)
+            )
         )
 
     for allocation in anchors:

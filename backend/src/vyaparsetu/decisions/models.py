@@ -1,7 +1,7 @@
 """Typed inputs and outputs for bounded, evidence-preserving decisions."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 from vyaparsetu.cash_engine.models import CashEvent, CashSimulationResult, Provenance
@@ -24,6 +24,10 @@ class Invoice:
     stress_at: datetime | None = None
     currency: str = "INR"
     expected_provenance: Provenance = Provenance.MODEL_ESTIMATE
+    reference: str | None = None
+    due_at: datetime | None = None
+    promised_at: datetime | None = None
+    buyer_delay: timedelta = timedelta(0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +40,7 @@ class Receipt:
     currency: str = "INR"
     # Additional explicitly supported splits, each covering the unanchored remainder.
     splits: tuple[tuple[Allocation, ...], ...] = ()
+    invoice_reference: str | None = None
 
 
 class EvidenceKind(StrEnum):
@@ -56,6 +61,16 @@ class Evidence:
 
 
 @dataclass(frozen=True, slots=True)
+class FeeRule:
+    """Fixed fee plus basis points on a specified amount or open invoice residuals."""
+
+    fixed_paise: int = 0
+    basis_points: int = 0
+    basis_paise: int | None = None
+    residual_invoice_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class DecisionOption:
     id: str
     latest_commit_at: datetime | None
@@ -63,6 +78,7 @@ class DecisionOption:
     fee_paise: int | None
     fee_at: datetime | None = None
     documented: bool = True
+    fee_rule: FeeRule | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +100,7 @@ class StateRun:
     state_id: str
     variant: str
     simulation: CashSimulationResult
+    fee_paise: int = 0
 
 
 @dataclass(frozen=True, slots=True)
