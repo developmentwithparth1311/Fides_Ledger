@@ -41,6 +41,8 @@ class Receipt:
     # Additional explicitly supported splits, each covering the unanchored remainder.
     splits: tuple[tuple[Allocation, ...], ...] = ()
     invoice_reference: str | None = None
+    # Enable arbitrary paise-level splits when the source permits them.
+    allow_split: bool = False
 
 
 class EvidenceKind(StrEnum):
@@ -86,6 +88,7 @@ class State:
     id: str
     allocations: tuple[Allocation, ...]
     unapplied: tuple[tuple[str, int], ...]
+    evidence_ids: tuple[str, ...] = ()
 
 
 class Verdict(StrEnum):
@@ -124,6 +127,14 @@ class OptionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class LimitDetails:
+    cap: str
+    limit: int
+    observed: int
+    next_step: str = "Narrow the request and retry."
+
+
+@dataclass(frozen=True, slots=True)
 class DecisionResult:
     status: str
     states: tuple[State, ...] = ()
@@ -132,3 +143,4 @@ class DecisionResult:
     evidence: tuple[Evidence, ...] = ()
     reason: str | None = None
     policy_version: str = "decision-v1"
+    limit: LimitDetails | None = None

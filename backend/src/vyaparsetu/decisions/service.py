@@ -15,6 +15,7 @@ from vyaparsetu.decisions.models import (
     EvidenceTiming,
     FeeRule,
     Invoice,
+    LimitDetails,
     OptionResult,
     Receipt,
     State,
@@ -50,6 +51,18 @@ def _fee_for(rule: FeeRule, invoices: Sequence[Invoice], state: State) -> int:
     return rule.fixed_paise + (basis * rule.basis_points + 9999) // 10000
 
 
+def _matches(state: State, item: Evidence) -> bool:
+    if not item.allocations:
+        return False
+    actual: dict[tuple[str, str], int] = defaultdict(int)
+    required: dict[tuple[str, str], int] = defaultdict(int)
+    for allocation in state.allocations:
+        actual[allocation.receipt_id, allocation.invoice_id] += allocation.amount_paise
+    for allocation in item.allocations:
+        required[allocation.receipt_id, allocation.invoice_id] += allocation.amount_paise
+    return all(actual[key] >= amount for key, amount in required.items())
+
+
 def _information_sets(
     states: Sequence[State], evidence: Sequence[Evidence], deadline: datetime
 ) -> tuple[tuple[str, ...], ...]:
@@ -57,16 +70,11 @@ def _information_sets(
     signals = [
         e
         for e in evidence
-        if e.kind == EvidenceKind.REMITTANCE_SIGNAL and utc(e.available_at) <= utc(deadline)
+        if e.kind in (EvidenceKind.REMITTANCE_SIGNAL, EvidenceKind.VERIFIED_ALLOCATION)
+        and utc(e.available_at) <= utc(deadline)
     ]
     for state in states:
-        signature = tuple(
-            sorted(
-                e.id
-                for e in signals
-                if e.allocations and all(a in state.allocations for a in e.allocations)
-            )
-        )
+        signature = tuple(sorted(e.id for e in signals if _matches(state, e)))
         groups[signature].append(state.id)
     return tuple(tuple(group) for _, group in sorted(groups.items()))
 
@@ -83,9 +91,9 @@ def _decisive_evidence(
     }
     findings: list[EvidenceTiming] = []
     for item in sorted(evidence, key=lambda e: (utc(e.available_at), e.id)):
-        if item.kind != EvidenceKind.REMITTANCE_SIGNAL or not item.allocations:
+        if item.kind not in (EvidenceKind.REMITTANCE_SIGNAL, EvidenceKind.VERIFIED_ALLOCATION):
             continue
-        matched = tuple(s.id for s in states if all(a in s.allocations for a in item.allocations))
+        matched = tuple(s.id for s in states if _matches(s, item))
         other = tuple(s.id for s in states if s.id not in matched)
         if matched and other and any(failures[a] != failures[b] for a in matched for b in other):
             findings.append(
@@ -124,14 +132,26 @@ def evaluate(
         raise ValueError("horizon must not precede the opening balance")
     if len({o.id for o in options}) != len(options):
         raise ValueError("duplicate option ID")
-    if end - start > MAX_HORIZON or len(options) > MAX_OPTIONS:
+    if end - start > MAX_HORIZON:
         return DecisionResult(
-            "INCOMPLETE", reason="horizon or option limit exceeded; narrow the request"
+            "INCOMPLETE",
+            reason="horizon limit exceeded",
+            limit=LimitDetails(
+                "horizon_seconds",
+                int(MAX_HORIZON.total_seconds()),
+                int((end - start).total_seconds() + 0.999999),
+            ),
+        )
+    if len(options) > MAX_OPTIONS:
+        return DecisionResult(
+            "INCOMPLETE",
+            reason="option limit exceeded",
+            limit=LimitDetails("options", MAX_OPTIONS, len(options)),
         )
     try:
         states = enumerate_states(invoices, receipts, evidence, start)
     except EnumerationLimit as exc:
-        return DecisionResult("INCOMPLETE", reason=f"{exc}; narrow the request")
+        return DecisionResult("INCOMPLETE", reason=str(exc), limit=exc.details)
     if not states:
         return DecisionResult("WITHHELD", evidence=tuple(evidence), reason="no coherent allocation")
 
