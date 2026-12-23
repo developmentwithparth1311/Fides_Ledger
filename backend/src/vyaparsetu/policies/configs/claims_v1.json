@@ -1,0 +1,68 @@
+{
+  "version": "claims_v1",
+  "description": "Provenance display labels, approved phrasing, and prohibited claims rules (Plan Section 12).",
+  "provenance_labels": {
+    "BOOKED": {
+      "label": "Booked",
+      "description": "Observed in historical bank statements or settled ledger records."
+    },
+    "VERIFIED_COMMITMENT": {
+      "label": "Verified commitment",
+      "description": "Documented obligation or confirmed payment commitment."
+    },
+    "MODEL_ESTIMATE": {
+      "label": "Model estimate",
+      "description": "Baseline forecast or optional payment-timing estimate; not booked fact."
+    },
+    "HYPOTHETICAL": {
+      "label": "Hypothetical",
+      "description": "Stress scenario, live user override, or hypothetical loan assumption."
+    }
+  },
+  "synthetic_banner": "Synthetic data prototype — Simulated consent & offline demo (TechFiesta '27 FT-06). Not a lender score, approval engine, or live AA/GSTN integration.",
+  "approved_claims": [
+    "Prototype using clearly labelled synthetic data.",
+    "Transparent, versioned rules and a payment-timing model evaluated as a pipeline check on synthetic data.",
+    "Tests an action across the receipt assignments the records still allow.",
+    "Designed for future approved connector paths through regulated partners."
+  ],
+  "forbidden_rules": [
+    {
+      "rule_id": "no_pd_claim",
+      "pattern": "\\bprobability of default\\b|\\bdefault probability\\b|\\bloan[- ]default prediction\\b",
+      "suggestion": "Use 'business-record stress indicators (not a probability of default)'."
+    },
+    {
+      "rule_id": "no_safe_loan_claim",
+      "pattern": "\\bsafe loan amount\\b|\\bguaranteed loan\\b|\\bloan eligibility\\b|\\blender approval\\b",
+      "suggestion": "Use 'hypothetical affordability corridor under the owner cash floor'."
+    },
+    {
+      "rule_id": "no_bureau_rank_claim",
+      "pattern": "\\bbureau rank\\b|\\bcredit score improvement\\b|\\blender rank\\b",
+      "suggestion": "Use 'versioned readiness policy checklist (not a lender score or rank)'."
+    },
+    {
+      "rule_id": "no_fraud_claim",
+      "pattern": "\\bfraud detected\\b|\\bfraud detection\\b|\\bunder[- ]reporting confirmed\\b",
+      "suggestion": "Use 'pattern for review' and show supporting rows and time window."
+    },
+    {
+      "rule_id": "no_live_connector_claim",
+      "pattern": "\\blive AA\\b|\\blive GSTN\\b|\\bproduction AA\\b|\\bproduction GSTN\\b",
+      "suggestion": "State 'simulated consent' or 'future regulated partner connector path'."
+    },
+    {
+      "rule_id": "no_real_world_accuracy_claim",
+      "pattern": "\\breal[- ]world accuracy\\b|\\bvalidated accuracy\\b",
+      "suggestion": "Label synthetic metrics as 'pipeline check on synthetic data'."
+    }
+  ],
+  "allowlist_patterns": [
+    "\\bnot (a |an )?(probability of default|default probability|lender score|lender rank|loan eligibility|safe loan amount|fraud detection|live AA|live GSTN)",
+    "\\bnot a lender score, approval engine, or live AA",
+    "\\bno (live AA|live GSTN|production AA|production GSTN|trained loan[- ]default|fraud detected|safe loan amount|lender approval|real[- ]world accuracy)",
+    "\\bnever (call it a safe|label .*safe loan amount|frame .*fraud|claim .*live AA)",
+    "\\bwithout (overclaiming|claiming|implying)"
+  ]
+}

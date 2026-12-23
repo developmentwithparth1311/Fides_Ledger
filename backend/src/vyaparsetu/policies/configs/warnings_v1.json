@@ -1,0 +1,26 @@
+{
+  "version": "warnings_v1",
+  "description": "Versioned early-warning cash-floor thresholds.",
+  "thresholds": {
+    "watch_buffer_paise": {
+      "value": 1000000,
+      "unit": "paise",
+      "description": "Headroom above the owner cash floor (Rs 10,000) below which a Watch warning fires."
+    },
+    "critical_within_days": {
+      "value": 3,
+      "unit": "days",
+      "description": "Floor breach occurring within this window is classified as Critical."
+    },
+    "alert_horizon_days": {
+      "value": 28,
+      "unit": "days",
+      "description": "Floor breach occurring beyond the critical window within this horizon is Alert."
+    },
+    "max_simulation_horizon_days": {
+      "value": 56,
+      "unit": "days",
+      "description": "Hard upper bound on cash forecast and ambiguity simulation horizon."
+    }
+  }
+}

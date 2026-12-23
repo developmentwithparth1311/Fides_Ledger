@@ -1,0 +1,41 @@
+{
+  "version": "health_v1",
+  "description": "Versioned business-health indicator and evidence-confidence thresholds.",
+  "thresholds": {
+    "min_cash_runway_healthy_days": {
+      "value": 30,
+      "unit": "days",
+      "description": "Minimum projected cash runway above floor for a healthy liquidity indicator."
+    },
+    "min_cash_runway_watch_days": {
+      "value": 14,
+      "unit": "days",
+      "description": "Runway below this threshold triggers a liquidity watch state."
+    },
+    "overdue_receivables_watch_pct": {
+      "value": 20,
+      "unit": "percent",
+      "description": "Share of open receivables past due date that triggers a watch indicator."
+    },
+    "overdue_receivables_high_pct": {
+      "value": 35,
+      "unit": "percent",
+      "description": "Share of open receivables past due date that triggers a high stress indicator."
+    },
+    "buyer_concentration_watch_pct": {
+      "value": 40,
+      "unit": "percent",
+      "description": "Single-buyer share of net invoiced revenue above which concentration is flagged."
+    },
+    "confidence_min_bank_months_high": {
+      "value": 3,
+      "unit": "months",
+      "description": "Minimum contiguous bank statement months required for High evidence confidence."
+    },
+    "confidence_max_unlinked_credits_pct": {
+      "value": 10,
+      "unit": "percent",
+      "description": "Maximum share of unlinked bank credits allowed for High evidence confidence."
+    }
+  }
+}
