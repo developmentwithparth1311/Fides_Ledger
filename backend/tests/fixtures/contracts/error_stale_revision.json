@@ -1,0 +1,12 @@
+{
+  "request_id": "req_stale_001",
+  "schema_version": "1.0.0",
+  "error": {
+    "code": "STALE_REVISION",
+    "message": "Expected revision rev_001 is no longer the latest revision for business biz_meera.",
+    "details": {
+      "expected_revision_id": "rev_001",
+      "current_revision_id": "rev_002"
+    }
+  }
+}
