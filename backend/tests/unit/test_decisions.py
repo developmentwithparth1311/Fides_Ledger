@@ -280,3 +280,13 @@ def test_partial_verified_anchor_and_input_order_are_preserved() -> None:
     data["invoices"] = tuple(reversed(data["invoices"]))
     data["options"] = tuple(reversed(data["options"]))
     assert evaluate(**data) == result
+
+
+def test_stress_cannot_replace_an_option_fee() -> None:
+    data = hero()
+    data["options"] = (data["options"][1],)
+    data["stress_events"] = (
+        CashEvent("fee:Extend", day(21), 0, "stress", Provenance.HYPOTHETICAL, ("stress",)),
+    )
+    with pytest.raises(ValueError, match="duplicate cash event"):
+        evaluate(**data)

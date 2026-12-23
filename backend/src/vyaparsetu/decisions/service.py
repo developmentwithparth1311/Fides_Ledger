@@ -201,6 +201,10 @@ def evaluate(
                 applied[allocation.invoice_id] += allocation.amount_paise
             for variant in ("base", "stress") if include_stress else ("base",):
                 events = list(base_events)
+                if variant == "stress":
+                    replacements = {e.id: e for e in stress_events}
+                    events = [replacements.pop(e.id, e) for e in events]
+                    events.extend(replacements.values())
                 if fees[state.id]:
                     events.append(
                         CashEvent(
@@ -212,10 +216,6 @@ def evaluate(
                             (option.id,),
                         )
                     )
-                if variant == "stress":
-                    replacements = {e.id: e for e in stress_events}
-                    events = [replacements.pop(e.id, e) for e in events]
-                    events.extend(replacements.values())
                 events.extend(option_events)
                 for invoice in invoices:
                     residual = invoice.open_paise - applied[invoice.id]
